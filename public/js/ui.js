@@ -128,7 +128,7 @@ const SECURITY = ['Guard', 'Gate lock', 'CCTV'];
 // floorLabel() in world.js and the wizard's floor field. No more 1–10 dropdown.
 const AVAIL_OPTIONS = ['Available now', 'Within a week', 'Within a month', 'Next month', 'Pick a date…'];
 const REPORT_REASONS = ['Fake or scam listing', 'Unit is already taken', 'Wrong price or info', 'Poster is not the landlord', 'Misleading photos', 'Other'];
-const BOOST = { days: 7 }; // free during launch — one tap, no payment
+const BOOST = { days: 30, amountKes: 200 }; // a month — Kenya listings pay KES 200 by M-Pesa, everywhere else is free
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const usd = n => '$' + Number(n || 0).toLocaleString('en-US');

@@ -140,17 +140,38 @@ async function viewBoost(id) {
   if (!r.ok || !r.isOwner) { v.innerHTML = emptyBox(t('listing_nf'), t('boost_owner_only')); return; }
   const l = r.listing;
   const boosted = l.boostedUntil && l.boostedUntil > Date.now();
+  const kenya = l.country === 'Kenya';
+  const mine = await api('/my/boosts');
+  const pending = (mine.ok && mine.items || []).find(b => b.listingId === l.id && b.status === 'PENDING');
+  const paybill = state.settings.paybill_number || '0143374333';
+  const payname = state.settings.paybill_name || 'Isaac Bridget';
 
   v.innerHTML = `
     <div class="sec-h"><h2>${ic('bolt')} ${esc(t('boost_title').replace('{t}', l.title))}</h2></div>
     ${boosted ? `<div class="notice notice-g">${ic('check')}<span>${t('boosted_until_c').replace('{d}', fmtDate(l.boostedUntil)).replace('{c}', esc(l.country || t('your_country')))}</span></div>` : ''}
-    ${!boosted ? `
+    ${!boosted && pending ? `<div class="notice notice-o">${ic('flag')}<span>${esc(t('boost_pend_n'))}</span></div>` : ''}
+    ${!boosted && !pending ? `
     <div class="sec-block">
       <h3>${esc(t('boost_what_t'))}</h3>
       <p class="hint-t" style="margin-bottom:12px">${t('boost_what_d').replace(/\{c\}/g, esc(l.country || t('your_country'))).replace('{n}', BOOST.days)}</p>
+      ${kenya ? `
+      <h3>${esc(t('boost_pay_t').replace('{a}', BOOST.amountKes).replace('{n}', BOOST.days))}</h3>
+      <div class="steps3" style="margin-top:10px">
+        <div class="stepcard"><div class="step-n">1</div><div><h3>${esc(t('boost_pay_s1_t'))}</h3><p>${esc(t('boost_pay_s1_d'))}</p></div></div>
+        <div class="stepcard"><div class="step-n">2</div><div><h3>${esc(t('boost_pay_s2_t').replace('{a}', BOOST.amountKes))}</h3><p>${t('boost_pay_s2_d').replace('{num}', esc(paybill)).replace('{nm}', esc(payname))}</p></div></div>
+        <div class="stepcard"><div class="step-n">3</div><div><h3>${esc(t('boost_pay_s3_t'))}</h3><p>${esc(t('boost_pay_s3_d'))}</p></div></div>
+      </div>
+      <label class="lbl">${esc(t('boost_code_l'))}</label>
+      <input class="inp" id="bs-code" placeholder="e.g. SLK7AB12C9" maxlength="15" autocomplete="off" style="text-transform:uppercase">
+      <label class="lbl">${esc(t('boost_name_l'))}</label>
+      <input class="inp" id="bs-name" maxlength="60" placeholder="${esc(t('boost_name_ph'))}">
+      <button class="btn btn-primary btn-block" id="bs-go" style="margin-top:16px">${ic('bolt')} ${esc(t('boost_paid_btn'))}</button>
+      <p class="hint-t" style="margin-top:10px">${t('boost_pay_where').replace('{nm}', esc(payname))}</p>
+      ` : `
       <h3>${esc(t('boost_free_t'))}</h3>
       <p class="hint-t" style="margin-bottom:14px">${esc(t('boost_free_d'))}</p>
       <button class="btn btn-primary btn-block" id="bs-go">${ic('bolt')} ${esc(t('boost_btn').replace('{n}', BOOST.days))}</button>
+      `}
       <p class="hint-t" style="margin-top:10px">${esc(t('boost_safety'))}</p>
     </div>` : ''}
     <div style="margin-top:14px"><a class="btn btn-outline" href="#/listing/${l.id}">${ic('back')} ${esc(t('back_to_listing'))}</a></div>`;
@@ -158,8 +179,23 @@ async function viewBoost(id) {
   const go = v.querySelector('#bs-go');
   if (go) go.onclick = async () => {
     go.disabled = true;
-    const res = await api('/listings/' + id + '/boost', { body: {} });
-    if (res.ok) { toast(t('boost_active').replace('{n}', BOOST.days)); viewBoost(id); }
+    let body = {};
+    if (kenya) {
+      body = {
+        mpesaCode: (v.querySelector('#bs-code').value || '').trim().toUpperCase(),
+        senderName: (v.querySelector('#bs-name').value || '').trim(),
+      };
+      if (!body.mpesaCode && !body.senderName) {
+        toast(t('boost_need_trail'), true);
+        go.disabled = false;
+        return;
+      }
+    }
+    const res = await api('/listings/' + id + '/boost', { body });
+    if (res.ok) {
+      toast((res.pending || kenya) ? t('boost_sent_toast') : t('boost_active').replace('{n}', BOOST.days));
+      viewBoost(id);
+    }
     else { toast(res.error, true); go.disabled = false; }
   };
 }

@@ -71,11 +71,32 @@ async function viewAdmin(tab) {
   if (tab === 'boosts') {
     const r = await api('/admin/boosts');
     if (!r.ok) { body.innerHTML = emptyBox(t('err_b'), r.error); return; }
-    body.innerHTML = r.items.length ? r.items.map(b => `
+    body.innerHTML = r.items.length ? r.items.map(b => b.status === 'PENDING' ? `
+      <div class="row-card" data-b="${b.id}" style="border-left:3px solid var(--ember)">
+        <div class="row-title">${ic('bolt')} ${esc(b.ltitle)}</div>
+        <div class="row-sub">${esc(t('adm_by'))} @${esc(b.uname)} · ${esc(b.town || '—')} · ${esc(t('adm_requested'))} ${timeAgo(b.createdAt)}</div>
+        ${b.mpesaCode ? `<div class="row-sub" style="margin-top:4px">${esc(t('adm_code'))}: <b>${esc(b.mpesaCode)}</b></div>` : ''}
+        ${b.senderName ? `<div class="row-sub" style="margin-top:4px">${esc(t('adm_sender'))}: <b>${esc(b.senderName)}</b></div>` : ''}
+        <div class="row-sub" style="margin-top:6px">${t('adm_pay_hint').replace('{a}', BOOST.amountKes)}</div>
+        <div class="row-acts">
+          <button class="btn btn-primary btn-sm" data-a="approve">${ic('check')} ${esc(t('adm_approve'))}</button>
+          <button class="btn btn-outline btn-sm" data-a="decline">${ic('x')} ${esc(t('adm_decline'))}</button>
+        </div>
+      </div>` : `
       <div class="row-card" data-b="${b.id}">
         <div class="row-title">${esc(b.ltitle)}</div>
-        <div class="row-sub">by @${esc(b.uname)} · ${esc(b.town || '—')} · ${b.status === 'ACTIVE' ? esc(t('adm_active_until')) + ' ' + fmtDate(b.until) : esc(b.status)} · ${esc(t('adm_requested'))} ${timeAgo(b.createdAt)}</div>
+        <div class="row-sub">${esc(t('adm_by'))} @${esc(b.uname)} · ${esc(b.town || '—')} · ${esc(t('adm_active_until'))} ${fmtDate(b.until)} · ${esc(t('adm_requested'))} ${timeAgo(b.createdAt)}</div>
       </div>`).join('') : emptyBox(t('adm_no_boosts'), t('adm_no_boosts_d'));
+    body.querySelectorAll('.row-card[data-b]').forEach(card => {
+      card.querySelectorAll('button[data-a]').forEach(btn => {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          const res = await api('/admin/boosts/' + card.dataset.b, { body: { decision: btn.dataset.a } });
+          if (res.ok) { toast(btn.dataset.a === 'approve' ? t('adm_boost_ok') : t('adm_boost_no')); viewAdmin('boosts'); }
+          else { toast(res.error, true); btn.disabled = false; }
+        };
+      });
+    });
   }
 
   if (tab === 'reports') {

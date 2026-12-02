@@ -242,6 +242,8 @@ CREATE TABLE IF NOT EXISTS boosts (
   town TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'ACTIVE',
   until INTEGER,
+  mpesaCode TEXT NOT NULL DEFAULT '',
+  senderName TEXT NOT NULL DEFAULT '',
   createdAt INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -249,10 +251,12 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL DEFAULT ''
 );
 INSERT OR IGNORE INTO settings (key, value) VALUES ('launched_at', '');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('paybill_number','0143374333');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('paybill_name','Isaac Bridget');
 `;
 
 let schemaReady = null;
-const SCHEMA_VER = '7';
+const SCHEMA_VER = '8';
 
 async function ensureSchema(env) {
   if (!schemaReady) {
@@ -290,10 +294,10 @@ async function ensureSchema(env) {
         await env.DB.prepare("UPDATE listings SET unitsVacant = CASE WHEN status = 'TAKEN' THEN 0 ELSE COALESCE(units, 1) END WHERE unitsVacant IS NULL").run();
       }
       if (ver < 5) {
-        // v5 — global launch: listings carry a country; boosts are free and activate
-        //   instantly (no M-Pesa flow). Fresh installs already have these via SCHEMA above.
+        // v5 — global launch: listings carry a country. Fresh installs already have
+        //   these via SCHEMA above. (The old mpesaCode DROP moved to history — v8
+        //   below re-adds the payment columns for the Kenya paid-boost flow.)
         try { await env.DB.prepare("ALTER TABLE listings ADD COLUMN country TEXT NOT NULL DEFAULT ''").run(); } catch (e) { /* column already exists */ }
-        try { await env.DB.prepare('ALTER TABLE boosts DROP COLUMN mpesaCode').run(); } catch (e) { /* already dropped or never existed */ }
       }
       if (ver < 6) {
         // v6 — landlord Hide/Show: hidden = 1 keeps the listing on My Listings but
@@ -307,6 +311,16 @@ async function ensureSchema(env) {
         //   of THEIR country; users carry a home country given at registration.
         try { await env.DB.prepare("ALTER TABLE listings ADD COLUMN region TEXT NOT NULL DEFAULT ''").run(); } catch (e) { /* column already exists */ }
         try { await env.DB.prepare("ALTER TABLE users ADD COLUMN country TEXT NOT NULL DEFAULT ''").run(); } catch (e) { /* column already exists */ }
+      }
+      if (ver < 8) {
+        // v8 — Kenya paid boosts: a Kenya listing costs KES 200 by M-Pesa (admin
+        //   confirms before it goes live); listings outside Kenya boost free.
+        //   The boosts table keeps the payment trail again (mpesaCode / senderName),
+        //   and boosts run for a month, not a week.
+        try { await env.DB.prepare("ALTER TABLE boosts ADD COLUMN mpesaCode TEXT NOT NULL DEFAULT ''").run(); } catch (e) { /* column already exists */ }
+        try { await env.DB.prepare("ALTER TABLE boosts ADD COLUMN senderName TEXT NOT NULL DEFAULT ''").run(); } catch (e) { /* column already exists */ }
+        await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('paybill_number','0143374333')").run();
+        await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('paybill_name','Isaac Bridget')").run();
       }
       await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_ver','" + SCHEMA_VER + "')").run();
     })().catch(e => { schemaReady = null; throw e; });
@@ -779,16 +793,40 @@ export async function onRequest(context) {
         }
         return ok({ autoHidden });
       }
-      // FREE LAUNCH BOOST — one tap, active immediately, country-targeted.
+      // BOOST — one month, country decides the price:
+      //   · Kenya listing → KES 200 by M-Pesa. The landlord leaves the payment
+      //     trail (confirmation code or sender name), the row sits PENDING and
+      //     the admin activates it after matching the money. Nothing goes live
+      //     from this endpoint alone.
+      //   · Anywhere else → free, one tap, active immediately.
       if (seg[1] && seg[2] === 'boost' && method === 'POST') {
         const u = need(['LANDLORD']);
         const id = N(seg[1]);
         const own = await env.DB.prepare('SELECT * FROM listings WHERE id = ?').bind(id).first();
-        if (!own || own.ownerId !== u.id) return bad('Listing not found', 404);
+        if (!own || own.ownerId !== u.id || own.status === 'REMOVED') return bad('Listing not found', 404);
         if (own.boostedUntil && own.boostedUntil > Date.now()) return bad('This listing is already boosted');
         if (own.hidden) return bad('Show this listing first — renters cannot see it while it is hidden');
         if (!rateLimit('boost:' + u.id, 5, 3600_000)) return tooMany();
-        const until = Date.now() + 7 * DAY;
+        const until = Date.now() + 30 * DAY;
+        if (own.country === 'Kenya') {
+          const pend = await env.DB.prepare("SELECT id FROM boosts WHERE listingId = ? AND status = 'PENDING'").bind(id).first();
+          if (pend) return bad('You already have a boost awaiting confirmation');
+          const b = await json_();
+          // the landlord must leave a trail: the M-Pesa code OR the name the money
+          // came from — otherwise the admin has nothing to match the KES 200 against
+          const code = S(b.mpesaCode).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15);
+          const sname = S(b.senderName).slice(0, 60);
+          if (!code && !sname) return bad('Add the M-Pesa confirmation code or the name you sent from');
+          // one payment code can only ever back ONE boost — stops the same
+          // confirmation code being replayed to boost a whole estate
+          if (code) {
+            const dup = await env.DB.prepare('SELECT id FROM boosts WHERE mpesaCode = ?').bind(code).first();
+            if (dup) return bad('That M-Pesa code was already used for another boost');
+          }
+          await env.DB.prepare("INSERT INTO boosts (listingId, userId, town, status, mpesaCode, senderName, createdAt) VALUES (?,?,?,'PENDING',?,?,?)")
+            .bind(id, u.id, S(own.town), code, sname, Date.now()).run();
+          return ok({ pending: true });
+        }
         await env.DB.batch([
           env.DB.prepare('INSERT INTO boosts (listingId, userId, town, status, until, createdAt) VALUES (?,?,?,?,?,?)')
             .bind(id, u.id, S(own.town), 'ACTIVE', until, Date.now()),
@@ -1062,10 +1100,12 @@ export async function onRequest(context) {
         return ok({ verifyStatus: st });
       }
       if (seg[1] === 'boosts' && method === 'GET') {
+        // pending payment requests first (Kenya boosts wait here), then live boosts
         const rows = (await env.DB.prepare(
           `SELECT b.*, l.title AS ltitle, us.username AS uname FROM boosts b
            JOIN listings l ON l.id = b.listingId JOIN users us ON us.id = b.userId
-           WHERE b.status = 'ACTIVE' ORDER BY b.createdAt DESC LIMIT 50`).all()).results || [];
+           WHERE b.status IN ('PENDING','ACTIVE')
+           ORDER BY (b.status = 'PENDING') DESC, b.createdAt DESC LIMIT 50`).all()).results || [];
         return ok({ items: rows });
       }
       if (seg[1] === 'boosts' && seg[2] && method === 'POST') {
@@ -1073,7 +1113,10 @@ export async function onRequest(context) {
         const req = await env.DB.prepare('SELECT * FROM boosts WHERE id = ?').bind(N(seg[2])).first();
         if (!req || req.status !== 'PENDING') return bad('Request not found', 404);
         if (b.decision === 'approve') {
-          const until = Date.now() + 7 * DAY;
+          const own = await env.DB.prepare('SELECT id, boostedUntil FROM listings WHERE id = ?').bind(req.listingId).first();
+          if (!own) return bad('Listing not found', 404);
+          if (own.boostedUntil && own.boostedUntil > Date.now()) return bad('That listing is already boosted — decline this request instead');
+          const until = Date.now() + 30 * DAY;
           await env.DB.batch([
             env.DB.prepare("UPDATE boosts SET status = 'ACTIVE', until = ? WHERE id = ?").bind(until, req.id),
             env.DB.prepare('UPDATE listings SET boostedUntil = ? WHERE id = ?').bind(until, req.listingId)

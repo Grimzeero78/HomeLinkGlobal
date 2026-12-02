@@ -36,7 +36,7 @@ async function viewListing(id) {
   v.innerHTML = `
   <div class="detail-cols">
     <div class="detail-main">
-      ${r.isOwner && !boosted ? `<div class="notice notice-o" style="margin-bottom:10px">${ic('bolt')}<span><b>${esc(t('your_listing'))}</b> ${esc(t('boost_top_c').replace('{c}', l.country || t('your_country')))} — <a href="#/boost/${l.id}" style="text-decoration:underline">${esc(t('boost_free_n').replace('{n}', BOOST.days))}</a></span></div>` : ''}
+      ${r.isOwner && !boosted ? `<div class="notice notice-o" style="margin-bottom:10px">${ic('bolt')}<span><b>${esc(t('your_listing'))}</b> ${esc(t('boost_top_c').replace('{c}', l.country || t('your_country')))} — <a href="#/boost/${l.id}" style="text-decoration:underline">${esc((l.country === 'Kenya' ? t('boost_paid_n') : t('boost_free_n')).replace('{n}', BOOST.days))}</a></span></div>` : ''}
       ${r.isOwner && !verified ? `<div class="notice notice-g" style="margin-bottom:10px">${ic('shield')}<span>${esc(t('earn_badge'))} — <a href="#/profile" style="text-decoration:underline">${esc(t('verify_profile'))}</a></span></div>` : ''}
       ${photos.length ? `
       <div class="gallery">
