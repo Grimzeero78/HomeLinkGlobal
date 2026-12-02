@@ -157,6 +157,15 @@ textarea.inp{min-height:84px;resize:vertical}
 .hero .hero-search{display:flex;gap:8px;margin-top:16px}
 .hero .hero-search .inp{flex:1;border:none}
 .hero-chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+/* 40+ county/state chips never wrap the hero tall — they slide in one row */
+.hero-chips.scroll{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.hero-chips.scroll::-webkit-scrollbar{display:none}
+.hero-chips .chip.chip-alt{background:rgba(255,255,255,.06)}
+.hero-loc{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:13px;color:#d8e8dd}
+.hero-loc b{font-weight:800;color:#fff}
+.hero-loc-x{margin-left:6px;display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);color:#eaf4ec;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
+.hero-loc-x:hover{background:#fff;color:var(--pine-deep)}
+html[data-theme="dark"] .hero-loc-x:hover{color:#0a3d24}
 .hero-chips .chip{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#eaf4ec}
 .hero-chips .chip.on,.hero-chips .chip:hover{background:#fff;color:var(--pine-deep);border-color:#fff}
 .hero-leaf{position:absolute;right:-30px;top:-30px;width:160px;height:160px;border-radius:50%;background:rgba(255,255,255,.06)}

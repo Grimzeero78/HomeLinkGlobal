@@ -1,7 +1,7 @@
 // HuntIn — 8-step create/edit listing wizard
 const LBLANK = () => ({
   title: '', ptype: 'Studio', units: 1, furnishing: 'Unfurnished', floor: 'Ground',
-  country: '', town: '', area: '', landmark: '', lat: null, lng: null, road: 'Paved / tarmac',
+  country: '', region: '', town: '', area: '', landmark: '', lat: null, lng: null, road: 'Paved / tarmac',
   rent: '', period: 'Per Month', deposit: '', fees: 'None', negotiable: false, terms: '',
   water: 'Included in rent', waterCost: '', waterSched: '', waterTank: 'No',
   elec: 'Own meter', elecCost: '', wifi: 'Not available', wifiCost: '', wifiProvider: '',
@@ -60,6 +60,12 @@ async function viewCreate(id) {
       <button type="button" class="inp country-pick" id="cp-btn" style="display:flex;align-items:center;gap:10px;text-align:left">
         ${L.country ? flagImg(L.country) + '<b style="flex:1">' + esc(L.country) + '</b><span style="display:inline-flex;transform:rotate(90deg);color:var(--ink3)">' + ic('chev') + '</span>' : '<span style="flex:1;color:var(--ink3)">' + esc(t('choose_country_ph')) + '</span><span style="display:inline-flex;transform:rotate(90deg);color:var(--ink3)">' + ic('chev') + '</span>'}
       </button>
+      ${regionsOf(L.country).length ? `<label class="lbl">${esc(t('region_l'))} <span style="font-weight:500">${esc(t('region_note'))}</span></label>
+      <select class="inp" data-k="region">
+        <option value="" ${!L.region ? 'selected' : ''}>${esc(t('region_ph'))}</option>
+        ${regionsOf(L.country).map(r => `<option value="${esc(r)}" ${L.region === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+        <option value="__o" ${L.region === '__o' ? 'selected' : ''}>${esc(t('region_other'))}</option>
+      </select>` : ''}
       <label class="lbl">${esc(t('city_l'))}</label>
       <input class="inp" data-k="town" list="city-list" placeholder="${esc(t('city_ph'))}" value="${esc(L.town == null ? '' : L.town)}">
       <datalist id="city-list">${CITIES.map(c => `<option value="${esc(c.n)}">${esc(c.c)}</option>`).join('')}</datalist>
@@ -190,7 +196,7 @@ async function viewCreate(id) {
     // country flag picker — writes straight into the wizard state and re-draws
     // the step so the boost/currency hints pick the new country up instantly
     const cpBtn = v.querySelector('#cp-btn');
-    if (cpBtn) cpBtn.onclick = () => openCountryPicker(L.country, n => { L.country = n; render(); });
+    if (cpBtn) cpBtn.onclick = () => openCountryPicker(L.country, n => { if (n !== L.country) L.region = ''; L.country = n; render(); });
     const neg = v.querySelector('#w-neg'); if (neg) neg.onchange = () => { L.negotiable = neg.checked; };
     // ---- utilities: conditional cost fields ----
     const wcostBox = v.querySelector('#w-wcost'), ecostBox = v.querySelector('#w-ecost'), wificostBox = v.querySelector('#w-wificost');
@@ -242,7 +248,7 @@ async function viewCreate(id) {
   }
 
   function validate(s) {
-    if (s === 0) { if ((L.title || '').trim().length < 4) return t('v_title'); if (!L.ptype) return t('v_ptype'); if (!L.country) return t('v_country'); if (!(L.town || '').trim()) return t('v_city'); }
+    if (s === 0) { if ((L.title || '').trim().length < 4) return t('v_title'); if (!L.ptype) return t('v_ptype'); if (!L.country) return t('v_country'); if (regionsOf(L.country).length && !L.region) return t('v_region'); if (!(L.town || '').trim()) return t('v_city'); }
     if (s === 2) {
       if (!L.rent || Number(L.rent) < 1) return t('v_rent');
       if ((L.contactPhone || state.user.phone || '').replace(/[\s-]/g, '').length < 9) return t('v_phone');
@@ -355,7 +361,7 @@ async function viewCreate(id) {
     function drawReview() {
       const rv = v.querySelector('#w-review'); if (!rv) return;
       const rows = [
-        [t('rev_title'), L.title], [t('type_l'), tv(L.ptype)], [t('location_t'), [L.town, L.country].filter(Boolean).join(', ')],
+        [t('rev_title'), L.title], [t('type_l'), tv(L.ptype)], [t('location_t'), [L.region, L.town, L.country].filter(Boolean).join(', ')],
         [t('area_s'), L.area ? L.area + (L.landmark ? ' — ' + L.landmark : '') : ''],
         [t('rent_l'), L.rent ? cur(L.rent, L.country) + ' / ' + perLong(L.period) : ''],
         [t('deposit_l'), L.deposit ? cur(L.deposit, L.country) : t('none_b')],
@@ -376,6 +382,7 @@ async function viewCreate(id) {
     const bHtml = b.innerHTML;
     b.disabled = true; b.textContent = editingId ? t('saving') : t('publishing');
     if (!L.contactPhone) L.contactPhone = state.user.phone || '';
+    if (L.region === '__o') L.region = ''; // "Other / not listed" stores empty — town still locates it
     // clear costs that don't apply (keeps listings honest and tidy)
     if (L.water === 'Included in rent') L.waterCost = '';
     if (L.water !== 'Rationed') L.waterSched = '';

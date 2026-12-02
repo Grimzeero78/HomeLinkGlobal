@@ -1,10 +1,31 @@
 // HuntIn — Home + Search views
-const SEARCH = { q: '', country: '', ptype: '', min: '', max: '', furnishing: '', amenities: [], sort: 'new' };
+const SEARCH = { q: '', country: '', region: '', ptype: '', min: '', max: '', furnishing: '', amenities: [], sort: 'new' };
 
 // the renter's own country (from the Cloudflare edge — /api/geo at boot).
 // "Near you" is COUNTRY-first: a renter in Kenya sees Kenyan homes, never a
 // random flat in India. GPS refines it to real distance when permission is given.
 function myCountryName() { return countryOfCc(state.cc || ''); }
+
+// the country the TOP PAGE is tuned to. Priority (most specific wins):
+//   1. what the visitor picked by hand on this device (localStorage hl_home)
+//   2. the country they gave when registering (users.country)
+//   3. the country their device's PRECISE GPS location points at (nearest city)
+//   4. the country Cloudflare detects at the edge (state.cc)
+// When a country is known the hero chips become that country's counties/regions;
+// when nothing is known yet the visitor sees every country.
+function homeCountry() {
+  try { const pick = localStorage.getItem('hl_home'); if (pick && CCBYN[pick]) return pick; } catch (e) {}
+  if (state.user && state.user.country && CCBYN[state.user.country]) return state.user.country;
+  const pos = getMyPos();
+  if (pos && typeof pos.lat === 'number' && pos.at && Date.now() - pos.at < 30 * 86400000) {
+    const near = nearestTown(pos.lat, pos.lng);
+    const city = CITIES.find(c => c.n === near.town);
+    if (city && near.dist < 400000) return city.c; // GPS within 400 km of a known city names the country
+  }
+  const geo = myCountryName();
+  if (geo && CCBYN[geo]) return geo;
+  return '';
+}
 
 async function viewHome() {
   const v = document.getElementById('view');
@@ -13,6 +34,20 @@ async function viewHome() {
   const hasPos = !!getMyPos();
   const myC = myCountryName();
   const myF = myC ? flagImg(myC) : '🌍';
+  // ---- top chips: regions of the visitor's country once we know it, all countries before ----
+  const hc = homeCountry();
+  const regs = hc ? regionsOf(hc) : [];
+  const isCities = hc && !REGIONS[hc] && regs.length > 0; // city fallback (no region table for this country)
+  const locLine = hc
+    ? `<div class="hero-loc">${flagImg(hc)} <b>${esc(hc)}</b><button type="button" class="hero-loc-x" id="hero-loc-x">${ic('globe')} ${esc(t('other_countries'))}</button></div>`
+    : '';
+  let chips;
+  if (regs.length) {
+    chips = regs.map(r => `<button class="chip" data-region="${esc(r)}">${esc(r)}</button>`).join('')
+      + `<button class="chip chip-alt" data-area="">${flagImg('') || '🌍'} ${esc(t('all_countries'))}</button>`;
+  } else {
+    chips = COUNTRIES.map(c => `<button class="chip" data-area="${esc(c.n)}">${flagImg(c.n)} ${esc(c.n)}</button>`).join('');
+  }
   v.innerHTML = `
     <section class="hero">
       <div class="hero-leaf"></div>
@@ -22,7 +57,8 @@ async function viewHome() {
         <input class="inp" id="hero-q" placeholder="${esc(t('hero_ph'))}">
         <button class="btn btn-primary" id="hero-go">${ic('search')}</button>
       </div>
-      <div class="hero-chips">${COUNTRIES.filter(c => c.feat).map(c => `<button class="chip" data-area="${esc(c.n)}">${flagImg(c.n)} ${esc(c.n)}</button>`).join('')}</div>
+      ${locLine}
+      <div class="hero-chips${chips.length > 16 ? ' scroll' : ''}">${chips}</div>
     </section>
     <div class="sec" id="home-country"></div>
     <div class="sec" id="home-nearby"></div>
@@ -39,10 +75,21 @@ async function viewHome() {
     <div class="sec"><div class="notice notice-g">${ic('shield')}<span>${esc(t('safety_home'))}</span></div></div>
     <div class="sec" id="home-cta"></div>`;
 
-  const go = q => { SEARCH.q = q; SEARCH.country = ''; location.hash = '#/search'; };
+  const go = q => { SEARCH.q = q; SEARCH.country = ''; SEARCH.region = ''; location.hash = '#/search'; };
   v.querySelector('#hero-go').onclick = () => go(v.querySelector('#hero-q').value);
   v.querySelector('#hero-q').addEventListener('keydown', e => { if (e.key === 'Enter') go(e.target.value); });
-  v.querySelectorAll('.hero-chips .chip').forEach(c => c.onclick = () => { SEARCH.country = c.dataset.area; SEARCH.q = ''; location.hash = '#/search'; });
+  // region/city chip → search inside the visitor's country; country chip → that country
+  v.querySelectorAll('.hero-chips .chip[data-region]').forEach(c => c.onclick = () => {
+    if (isCities) { SEARCH.q = c.dataset.region; SEARCH.country = hc; SEARCH.region = ''; } // city fallback chips act as a town filter
+    else { SEARCH.country = hc; SEARCH.region = c.dataset.region; SEARCH.q = ''; }
+    location.hash = '#/search';
+  });
+  v.querySelectorAll('.hero-chips .chip[data-area]').forEach(c => c.onclick = () => {
+    if (c.dataset.area) { SEARCH.country = c.dataset.area; SEARCH.region = ''; SEARCH.q = ''; location.hash = '#/search'; }
+    else { openCountryPicker(hc, n => { try { localStorage.setItem('hl_home', n); } catch (e) {} viewHome(); }); } // 🌍 all countries
+  });
+  const locX = v.querySelector('#hero-loc-x');
+  if (locX) locX.onclick = () => openCountryPicker(hc, n => { try { localStorage.setItem('hl_home', n); } catch (e) {} viewHome(); });
 
   const countryEl = v.querySelector('#home-country');
   const nearEl = v.querySelector('#home-nearby');
@@ -139,7 +186,7 @@ async function viewSearch() {
   // a brand-new visitor starts in their OWN country — India sees India, not the world
   if (!SEARCH.init) {
     SEARCH.init = true;
-    const myC = myCountryName();
+    const myC = homeCountry();
     if (myC) SEARCH.country = myC;
   }
   const priceOn = !!SEARCH.country; // mixed currencies make a worldwide price filter meaningless
@@ -151,6 +198,7 @@ async function viewSearch() {
     </div>
     <div class="filters hide" id="s-filters">
       <h3>${esc(t('f_country'))}</h3><div class="chips" id="f-country">${['<button class="chip" data-v="">' + esc(t('anywhere')) + '</button>'].concat(COUNTRIES.map(c => `<button class="chip" data-v="${esc(c.n)}">${flagImg(c.n)} ${esc(c.n)}</button>`)).join('')}</div>
+      ${SEARCH.country && REGIONS[SEARCH.country] ? `<h3>${esc(t('region_l'))}</h3><div class="chips" id="f-region">${['<button class="chip" data-v="">' + esc(t('region_all')) + '</button>'].concat(REGIONS[SEARCH.country].map(r => `<button class="chip" data-v="${esc(r)}">${esc(r)}</button>`)).join('')}</div>` : ''}
       <h3>${esc(t('f_type'))}</h3><div class="chips" id="f-type">${['<button class="chip" data-v="">' + esc(t('any_t')) + '</button>'].concat(TYPES.map(tp => `<button class="chip" data-v="${esc(tp)}">${esc(tv(tp))}</button>`)).join('')}</div>
       <h3>${esc(t('f_price'))}${SEARCH.country ? ' (' + esc(curSym(SEARCH.country) || curCode(SEARCH.country)) + ')' : ''}</h3>
       <div style="display:flex;gap:8px"><input class="inp" id="f-min" type="number" placeholder="${esc(t('f_min'))}" value="${esc(SEARCH.min)}" ${priceOn ? '' : 'disabled'}><input class="inp" id="f-max" type="number" placeholder="${esc(t('f_max'))}" value="${esc(SEARCH.max)}" ${priceOn ? '' : 'disabled'}></div>
@@ -181,10 +229,11 @@ async function viewSearch() {
       const b = e.target.closest('.chip'); if (!b) return;
       [...box.children].forEach(c => c.classList.remove('on'));
       b.classList.add('on'); SEARCH[key] = b.dataset.v;
-      if (key === 'country') { SEARCH.min = ''; SEARCH.max = ''; viewSearch(); return; } // currency changed → re-render filter
+      if (key === 'country') { SEARCH.min = ''; SEARCH.max = ''; SEARCH.region = ''; viewSearch(); return; } // currency changed → re-render filter
       load();
     });
   };
+  if (SEARCH.country && REGIONS[SEARCH.country]) sel('#f-region', 'region');
   v.querySelector('#s-toggle').onclick = () => v.querySelector('#s-filters').classList.toggle('hide');
   v.querySelector('#s-go').onclick = () => { SEARCH.q = v.querySelector('#s-q').value; load(); };
   v.querySelector('#s-q').addEventListener('keydown', e => { if (e.key === 'Enter') { SEARCH.q = e.target.value; load(); } });
@@ -205,6 +254,7 @@ async function viewSearch() {
     const params = new URLSearchParams();
     if (SEARCH.q) params.set('q', SEARCH.q);
     if (SEARCH.country) params.set('country', SEARCH.country);
+    if (SEARCH.region && SEARCH.country) params.set('region', SEARCH.region);
     if (SEARCH.ptype) params.set('ptype', SEARCH.ptype);
     if (SEARCH.min && SEARCH.country) params.set('min', SEARCH.min);
     if (SEARCH.max && SEARCH.country) params.set('max', SEARCH.max);

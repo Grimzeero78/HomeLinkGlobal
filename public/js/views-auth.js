@@ -73,9 +73,15 @@ function wireLogin(v) {
 }
 
 function regForm() {
+  const geoC = countryOfCc(state.cc || '');
   return `
     <label class="lbl">${esc(t('i_am'))}</label>
     <div class="seg" id="rg-role"><button type="button" class="on" data-v="SEEKER">${esc(t('renter'))}</button><button type="button" data-v="LANDLORD">${esc(t('landlord_l'))}</button></div>
+    <label class="lbl">${esc(t('country_l'))} <span style="font-weight:500">${esc(t('country_note'))}</span></label>
+    <button type="button" class="inp" id="rg-country" style="display:flex;align-items:center;gap:10px;text-align:left">
+      ${geoC ? flagImg(geoC) + '<b style="flex:1">' + esc(geoC) + '</b>' : '<span style="flex:1;color:var(--ink3)">' + esc(t('choose_country_ph')) + '</span>'}<span style="display:inline-flex;transform:rotate(90deg);color:var(--ink3)">${ic('chev')}</span>
+    </button>
+    <p class="hint-t">${esc(t('region_reg_hint'))}</p>
     <label class="lbl">${esc(t('full_name'))}</label><input class="inp" id="rg-name" placeholder="${esc(t('name_ph'))}">
     <label class="lbl">${esc(t('whatsapp_l'))}</label>
     ${phoneFieldHtml('rg')}
@@ -96,6 +102,14 @@ function wireReg(v) {
     seg.querySelectorAll('button').forEach(x => x.classList.remove('on'));
     b.classList.add('on'); role = b.dataset.v;
   });
+  // the visitor's country — pre-set from the edge geo, changeable with the picker;
+  // it tunes the home top page to their own counties/regions after sign-in
+  let regCountry = countryOfCc(state.cc || '');
+  const rbtn = v.querySelector('#rg-country');
+  if (rbtn) rbtn.onclick = () => openCountryPicker(regCountry, n => {
+    regCountry = n;
+    rbtn.innerHTML = `${flagImg(n)}<b style="flex:1">${esc(n)}</b><span style="display:inline-flex;transform:rotate(90deg);color:var(--ink3)">${ic('chev')}</span>`;
+  });
   v.querySelector('#rg-go').onclick = async () => {
     const btn = v.querySelector('#rg-go'); btn.disabled = true;
     const pw = v.querySelector('#rg-p').value;
@@ -110,6 +124,7 @@ function wireReg(v) {
         role, name: v.querySelector('#rg-name').value, phone: phoneValue('rg'),
         username: v.querySelector('#rg-u').value, password: pw,
         confirm: v.querySelector('#rg-p2').value, hint: v.querySelector('#rg-hint').value,
+        country: regCountry,
       }
     });
     btn.disabled = false;
@@ -195,6 +210,7 @@ async function viewProfile(edit) {
       <div style="margin-top:14px">
         <div class="kv"><span class="k">${esc(t('full_name'))}</span><span class="v">${esc(u.name || '—')}</span></div>
         <div class="kv"><span class="k">${esc(t('whatsapp_l'))}</span><span class="v">${esc(u.phone || '—')}</span></div>
+        <div class="kv"><span class="k">${esc(t('country_l'))}</span><span class="v">${u.country ? flagImg(u.country) + ' ' + esc(u.country) : '—'}</span></div>
         <div class="kv"><span class="k">${esc(t('account_l'))}</span><span class="v">${esc(roleTxt)}</span></div>
       </div>
       <button class="btn btn-green" id="pf-edit" style="margin-top:16px">${ic('edit')} ${esc(t('edit_profile'))}</button>

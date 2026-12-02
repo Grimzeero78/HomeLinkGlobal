@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'SEEKER',
   phone TEXT NOT NULL DEFAULT '',
+  country TEXT NOT NULL DEFAULT '',
   verify_status TEXT NOT NULL DEFAULT 'NONE',
   doc_id TEXT NOT NULL DEFAULT '',
   doc_own TEXT NOT NULL DEFAULT '',
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS listings (
   floor TEXT NOT NULL DEFAULT 'Ground',
   town TEXT NOT NULL DEFAULT '',
   country TEXT NOT NULL DEFAULT '',
+  region TEXT NOT NULL DEFAULT '',
   area TEXT NOT NULL DEFAULT '',
   landmark TEXT NOT NULL DEFAULT '',
   lat REAL,
@@ -82,6 +84,7 @@ CREATE INDEX IF NOT EXISTS idx_listings_owner ON listings(ownerId);
 CREATE INDEX IF NOT EXISTS idx_listings_created ON listings(createdAt);
 CREATE INDEX IF NOT EXISTS idx_listings_town ON listings(town, status);
 CREATE INDEX IF NOT EXISTS idx_listings_country ON listings(country, status);
+CREATE INDEX IF NOT EXISTS idx_listings_region ON listings(region, status);
 CREATE TABLE IF NOT EXISTS photos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   listingId INTEGER NOT NULL,

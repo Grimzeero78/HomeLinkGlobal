@@ -48,7 +48,7 @@ function pwError(pw) {
 }
 
 const pubUser = u => u ? {
-  id: u.id, username: u.username, name: u.name, role: u.role, phone: u.phone,
+  id: u.id, username: u.username, name: u.name, role: u.role, phone: u.phone, country: u.country || '',
   verifyStatus: u.verify_status, verifyNote: u.verify_note, suspended: !!u.suspended, createdAt: u.created_at
 } : null;
 
@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'SEEKER',
   phone TEXT NOT NULL DEFAULT '',
+  country TEXT NOT NULL DEFAULT '',
   verify_status TEXT NOT NULL DEFAULT 'NONE',
   doc_id TEXT NOT NULL DEFAULT '',
   doc_own TEXT NOT NULL DEFAULT '',
@@ -133,6 +134,7 @@ CREATE TABLE IF NOT EXISTS listings (
   floor TEXT NOT NULL DEFAULT 'Ground',
   town TEXT NOT NULL DEFAULT '',
   country TEXT NOT NULL DEFAULT '',
+  region TEXT NOT NULL DEFAULT '',
   area TEXT NOT NULL DEFAULT '',
   landmark TEXT NOT NULL DEFAULT '',
   lat REAL,
@@ -180,6 +182,7 @@ CREATE INDEX IF NOT EXISTS idx_listings_owner ON listings(ownerId);
 CREATE INDEX IF NOT EXISTS idx_listings_created ON listings(createdAt);
 CREATE INDEX IF NOT EXISTS idx_listings_town ON listings(town, status);
 CREATE INDEX IF NOT EXISTS idx_listings_country ON listings(country, status);
+CREATE INDEX IF NOT EXISTS idx_listings_region ON listings(region, status);
 CREATE TABLE IF NOT EXISTS photos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   listingId INTEGER NOT NULL,
@@ -249,7 +252,7 @@ INSERT OR IGNORE INTO settings (key, value) VALUES ('launched_at', '');
 `;
 
 let schemaReady = null;
-const SCHEMA_VER = '6';
+const SCHEMA_VER = '7';
 
 async function ensureSchema(env) {
   if (!schemaReady) {
@@ -298,6 +301,13 @@ async function ensureSchema(env) {
         //   favourites, direct link). Reversible by design — Delete is the hard one.
         try { await env.DB.prepare('ALTER TABLE listings ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0').run(); } catch (e) { /* column already exists */ }
       }
+      if (ver < 7) {
+        // v7 — regions/counties: listings carry the first-level division (county /
+        //   state / province) so the home top page can show the renter the regions
+        //   of THEIR country; users carry a home country given at registration.
+        try { await env.DB.prepare("ALTER TABLE listings ADD COLUMN region TEXT NOT NULL DEFAULT ''").run(); } catch (e) { /* column already exists */ }
+        try { await env.DB.prepare("ALTER TABLE users ADD COLUMN country TEXT NOT NULL DEFAULT ''").run(); } catch (e) { /* column already exists */ }
+      }
       await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_ver','" + SCHEMA_VER + "')").run();
     })().catch(e => { schemaReady = null; throw e; });
   }
@@ -305,7 +315,7 @@ async function ensureSchema(env) {
 }
 
 // ---------- listing field mapping (camelCase = D1 columns) ----------
-const LSTR = ['title', 'ptype', 'furnishing', 'floor', 'town', 'country', 'area', 'landmark', 'road', 'period', 'terms',
+const LSTR = ['title', 'ptype', 'furnishing', 'floor', 'town', 'country', 'region', 'area', 'landmark', 'road', 'period', 'terms',
   'water', 'waterCost', 'waterSched', 'elec', 'elecCost', 'wifiCost', 'wifiProvider', 'garbage', 'backup',
   'bath', 'tenantPref', 'availableFrom', 'contactPhone'];
 const LYNN = ['waterTank', 'negotiable', 'balcony', 'tile', 'ceiling', 'wardrobe', 'hotShower', 'pets', 'ensuite', 'kitchen', 'parking'];
@@ -347,7 +357,7 @@ async function attachThumbs(env, rows, keyField = 'id', outField = 'thumb') {
   return rows;
 }
 
-const CARD_COLS = `l.id, l.title, l.ptype, l.units, l.unitsVacant, l.rent, l.period, l.town, l.country, l.area, l.landmark, l.lat, l.lng,
+const CARD_COLS = `l.id, l.title, l.ptype, l.units, l.unitsVacant, l.rent, l.period, l.town, l.country, l.region, l.area, l.landmark, l.lat, l.lng,
   l.furnishing, l.water, l.elec, l.wifi, l.bath, l.kitchen, l.ensuite, l.parking, l.backup, l.garbage, l.tenantPref, l.availableFrom,
   l.status, l.views, l.boostedUntil, l.createdAt, l.hidden, o.verify_status AS ownerVerified`;
 
@@ -363,6 +373,7 @@ async function queryListings(env, url, opts = {}) {
   const s = S(q.get('q'));
   if (s) add('(l.title LIKE ? OR l.town LIKE ? OR l.country LIKE ? OR l.area LIKE ? OR l.landmark LIKE ?)', like(s), like(s), like(s), like(s), like(s));
   if (q.get('country')) add('l.country = ?', S(q.get('country')));
+  if (q.get('region')) { const rg = S(q.get('region')); add('(l.region = ? OR l.town = ?)', rg, rg); } // region match OR the town that gives the region its name (legacy rows without region still show)
   if (q.get('town')) add('l.town = ?', S(q.get('town')));
   if (q.get('area')) add('l.area LIKE ?', like(q.get('area')));
   if (q.get('ptype')) add('l.ptype = ?', S(q.get('ptype')));
@@ -506,8 +517,8 @@ export async function onRequest(context) {
       // try/catch turns the UNIQUE race (double-submit) into a friendly 400 instead of a 500
       try {
         const r = await env.DB.prepare(
-          'INSERT INTO users (username, pass_hash, pass_hint, name, role, phone, created_at) VALUES (?,?,?,?,?,?,?)')
-          .bind(username, salt + '$' + hash, S(b.hint).slice(0, 120), S(b.name).slice(0, 60), role, phone, Date.now()).run();
+          'INSERT INTO users (username, pass_hash, pass_hint, name, role, phone, country, created_at) VALUES (?,?,?,?,?,?,?,?)')
+          .bind(username, salt + '$' + hash, S(b.hint).slice(0, 120), S(b.name).slice(0, 60), role, phone, S(b.country || '').slice(0, 60), Date.now()).run();
         const token = await newSession(env, r.meta.last_row_id);
         const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(r.meta.last_row_id).first();
         return ok({ token, user: pubUser(u) });
@@ -566,8 +577,9 @@ export async function onRequest(context) {
       if (phone && !/^\+?[1-9]\d{6,14}$/.test(phone)) return bad('Enter your WhatsApp number in international format, e.g. +254 712 345 678');
       if (phone.startsWith('+')) phone = phone.slice(1);
       if (!name) return bad('Name is required');
-      await env.DB.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?')
-        .bind(name.slice(0, 60), phone, u.id).run();
+      const country = b.country !== undefined ? S(b.country).slice(0, 60) : (u.country || '');
+      await env.DB.prepare('UPDATE users SET name = ?, phone = ?, country = ? WHERE id = ?')
+        .bind(name.slice(0, 60), phone, country, u.id).run();
       const nu = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(u.id).first();
       return ok({ user: pubUser(nu) });
     }
